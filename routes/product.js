@@ -1,144 +1,251 @@
 const express = require('express');
-const connection = require('../connection');
+const pool = require('../supabaseConnection');
 const router = express.Router();
+
 var auth = require('../services/authentication');
 var checkRole = require('../services/checkRole');
 
+// ADD PRODUCT
 router.post(
-  '/add',
-  auth.authenticateToken,
-  checkRole.checkRole,
-  (req, res) => {
+    '/add',
+    auth.authenticateToken,
+    checkRole.checkRole,
+    async (req, res) => {
+        try {
+            const product = req.body;
 
-    let product = req.body;
+            console.log("Product received:", product);
 
-    console.log("Product received:", product);
+            await pool.query(
+                `INSERT INTO public.product
+                (name, "categoryId", description, price, status)
+                VALUES ($1, $2, $3, $4, 'true')`,
+                [
+                    product.name,
+                    product.categoryId,
+                    product.description,
+                    product.price
+                ]
+            );
 
-    var query = `
-      INSERT INTO product
-      (name, categoryId, description, price, status)
-      VALUES (?, ?, ?, ?, 'true')
-    `;
+            return res.status(200).json({
+                message: "Product Added Successfully."
+            });
 
-    connection.query(
-      query,
-      [
-        product.name,
-        product.categoryId,
-        product.description,
-        product.price
-      ],
-      (err, results) => {
+        } catch (err) {
+            console.error("PRODUCT ADD ERROR:", err);
 
-        if (err) {
-          console.error("PRODUCT ADD ERROR:", err);
-          return res.status(500).json({
-            message: err.message,
-            code: err.code,
-            sqlMessage: err.sqlMessage
-          });
+            return res.status(500).json({
+                message: "Unable to add product"
+            });
         }
+    }
+);
 
-        return res.status(200).json({
-          message: "Product Added Successfully."
+
+// GET ALL PRODUCTS
+router.get('/get', auth.authenticateToken, async (req, res) => {
+    try {
+        const result = await pool.query(
+            `SELECT
+                p.id,
+                p.name,
+                p.description,
+                p.price,
+                p.status,
+                c.id AS "categoryId",
+                c.name AS "categoryName"
+             FROM public.product AS p
+             INNER JOIN public.category AS c
+             ON p."categoryId" = c.id`
+        );
+
+        return res.status(200).json(result.rows);
+
+    } catch (err) {
+        console.error("GET PRODUCTS ERROR:", err);
+
+        return res.status(500).json({
+            message: "Unable to retrieve products"
         });
-      }
-    );
-  }
-);
+    }
+});
 
-router.get('/get',auth.authenticateToken,(req,res,next)=>{
-    var query = "select p.id,p.name,p.description,p.price,p.status,c.id as categoryId,c.name as categoryName from product as p INNER JOIN category as c where p.categoryId = c.id";
-    connection.query(query,(err,results)=>{
-        if(!err){
-            return res.status(200).json(results);
-        }
-        else{
-            return res.status(500).json(err);
-        }
-    })
-})
 
-router.get('/getByCategory/:id',auth.authenticateToken,(req,res,next)=>{
-    const id = req.params.id;
-    var query = "select id,name from product where categoryId= ? and status= 'true'";
-    connection.query(query,[id],(err,results)=>{
-        if(!err){
-            return res.status(200).json(results);
-        }
-        else{
-            return res.status(500).json(err);
-        }
-    })
-})
+// GET PRODUCTS BY CATEGORY
+router.get('/getByCategory/:id', auth.authenticateToken, async (req, res) => {
+    try {
+        const id = req.params.id;
 
-router.get('/getById/:id',auth.authenticateToken,(req,res,next)=>{
-    const id = req.params.id;
-    var query = "select id,name,description,price from product where id= ?";
-    connection.query(query,[id],(err,results)=>{
-        if(!err){
-            return res.status(200).json(results[0]);
-        }
-        else{
-            return res.status(500).json(err);
-        }
-    })
-})
+        const result = await pool.query(
+            `SELECT id, name
+             FROM public.product
+             WHERE "categoryId" = $1 AND status = 'true'`,
+            [id]
+        );
 
+        return res.status(200).json(result.rows);
+
+    } catch (err) {
+        console.error("GET PRODUCTS BY CATEGORY ERROR:", err);
+
+        return res.status(500).json({
+            message: "Unable to retrieve products"
+        });
+    }
+});
+
+
+// GET PRODUCT BY ID
+router.get('/getById/:id', auth.authenticateToken, async (req, res) => {
+    try {
+        const id = req.params.id;
+
+        const result = await pool.query(
+            `SELECT id, name, description, price
+             FROM public.product
+             WHERE id = $1`,
+            [id]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                message: "Product ID not found."
+            });
+        }
+
+        return res.status(200).json(result.rows[0]);
+
+    } catch (err) {
+        console.error("GET PRODUCT BY ID ERROR:", err);
+
+        return res.status(500).json({
+            message: "Unable to retrieve product"
+        });
+    }
+});
+
+
+// UPDATE PRODUCT
 router.post(
-  '/update',
-  auth.authenticateToken,
-  checkRole.checkRole,
-  (req, res, next) => {
-    let product = req.body;
-    var query = "UPDATE product SET name=?, categoryId=?, description=?, price=? WHERE id=?";
-    connection.query(
-      query,
-      [product.name, product.categoryId, product.description, product.price, product.id],
-      (err, results) => {
-        if (!err) {
-          if (results.affectedRows == 0) {
-            return res.status(404).json({ message: "Product ID not found." });
-          }
-          return res.status(200).json({ message: "Product updated successfully." });
-        } else {
-          return res.status(500).json(err);
+    '/update',
+    auth.authenticateToken,
+    checkRole.checkRole,
+    async (req, res) => {
+        try {
+            const product = req.body;
+
+            const result = await pool.query(
+                `UPDATE public.product
+                 SET name = $1,
+                     "categoryId" = $2,
+                     description = $3,
+                     price = $4
+                 WHERE id = $5
+                 RETURNING id`,
+                [
+                    product.name,
+                    product.categoryId,
+                    product.description,
+                    product.price,
+                    product.id
+                ]
+            );
+
+            if (result.rows.length === 0) {
+                return res.status(404).json({
+                    message: "Product ID not found."
+                });
+            }
+
+            return res.status(200).json({
+                message: "Product updated successfully."
+            });
+
+        } catch (err) {
+            console.error("PRODUCT UPDATE ERROR:", err);
+
+            return res.status(500).json({
+                message: "Unable to update product"
+            });
         }
-      }
-    );
-  }
+    }
 );
 
-router.delete('/delete/:id',auth.authenticateToken,checkRole.checkRole,(req,res,next)=>{
-    const id = req.params.id;
-    var query = "delete from product where id=?";
-    connection.query(query,[id],(err,results)=>{
-        if(!err){
-            if(results.affectedRows == 0){
-                return res.status(404).json({message:"Product id does not found."});
-            }
-            return res.status(200).json({message:"Product Deleted Successfully."});
-        }
-        else{
-            return res.status(500).json(err);
-        }
-    })
-})
 
-router.patch('/updateStatus',auth.authenticateToken,checkRole.checkRole,(req,res,next)=>{
-    let user = req.body;
-    var query = "update product set status=? where id=?";
-    connection.query(query,[user.status,user.id],(err,results)=>{
-        if(!err){
-            if(results.affectedRows == 0){
-                return res.status(404).json({message:"Product id does not found."});
+// DELETE PRODUCT
+router.delete(
+    '/delete/:id',
+    auth.authenticateToken,
+    checkRole.checkRole,
+    async (req, res) => {
+        try {
+            const id = req.params.id;
+
+            const result = await pool.query(
+                `DELETE FROM public.product
+                 WHERE id = $1
+                 RETURNING id`,
+                [id]
+            );
+
+            if (result.rows.length === 0) {
+                return res.status(404).json({
+                    message: "Product id does not found."
+                });
             }
-            return res.status(200).json({message:"Product Status Updated Successfully."});
+
+            return res.status(200).json({
+                message: "Product Deleted Successfully."
+            });
+
+        } catch (err) {
+            console.error("PRODUCT DELETE ERROR:", err);
+
+            return res.status(500).json({
+                message: "Unable to delete product"
+            });
         }
-        else{
-            return res.status(500).json(err);
+    }
+);
+
+
+// UPDATE PRODUCT STATUS
+router.patch(
+    '/updateStatus',
+    auth.authenticateToken,
+    checkRole.checkRole,
+    async (req, res) => {
+        try {
+            const product = req.body;
+
+            const result = await pool.query(
+                `UPDATE public.product
+                 SET status = $1
+                 WHERE id = $2
+                 RETURNING id`,
+                [product.status, product.id]
+            );
+
+            if (result.rows.length === 0) {
+                return res.status(404).json({
+                    message: "Product id does not found."
+                });
+            }
+
+            return res.status(200).json({
+                message: "Product Status Updated Successfully."
+            });
+
+        } catch (err) {
+            console.error("PRODUCT STATUS UPDATE ERROR:", err);
+
+            return res.status(500).json({
+                message: "Unable to update product status"
+            });
         }
-    })
-})
+    }
+);
+
 
 module.exports = router;

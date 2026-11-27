@@ -1,71 +1,90 @@
 const express = require('express');
-const connection = require('../connection');
+const pool = require('../supabaseConnection');
 const router = express.Router();
 
 const jwt = require('jsonwebtoken');
-const nodemailer = require('nodemailer');
 require('dotenv').config();
+
 var auth = require('../services/authentication');
 var checkRole = require('../services/checkRole');
 
-router.post('/signup', (req, res) => {
-    let user = req.body;
-    query = "select email,password,role,status from user where email=?"
-    connection.query(query, [user.email], (err, results) => {
-        if (!err) {
-            if (results.length <= 0) {
-                query = "insert into user(name,contactNumber,email,password,status,role) values(?,?,?,?,'true','user')";
-                connection.query(query, [user.name, user.contactNumber, user.email, user.password], (err, results) => {
-                    if (!err) {
-                        return res.status(200).json({ message: "Successfully Registered" });
-                    }
-                    else {
-                        return res.status(500).json(err);
-                    }
-                })
-            }
-            else {
-                return res.status(400).json({ message: "Email Already Exist." });
-            }
-        }
-        else {
-            return res.status(500).json(err);
-        }
-    })
+// SIGNUP
+router.post('/signup', async (req, res) => {
+    try {
+        const user = req.body;
 
-})
+        const existingUser = await pool.query(
+            'SELECT email FROM public."user" WHERE email = $1',
+            [user.email]
+        );
 
-router.post('/login', (req, res) => {
-    const user = req.body;
-
-    const query = "SELECT email, password, role, status FROM user WHERE email = ?";
-
-    connection.query(query, [user.email], (err, results) => {
-
-        // Log the actual database error in Render
-        if (err) {
-            console.error("LOGIN DATABASE ERROR:", err);
-            return res.status(500).json({
-                message: "Database error during login"
+        if (existingUser.rows.length > 0) {
+            return res.status(400).json({
+                message: "Email Already Exist."
             });
         }
 
-        if (!results || results.length === 0 ||
-            results[0].password != user.password) {
+        await pool.query(
+            `INSERT INTO public."user"
+            (name, "contactNumber", email, password, status, role)
+            VALUES ($1, $2, $3, $4, 'true', 'user')`,
+            [
+                user.name,
+                user.contactNumber,
+                user.email,
+                user.password
+            ]
+        );
 
+        return res.status(200).json({
+            message: "Successfully Registered"
+        });
+
+    } catch (err) {
+        console.error("SIGNUP DATABASE ERROR:", err);
+
+        if (err.code === '23505') {
+            return res.status(400).json({
+                message: "Email Already Exist."
+            });
+        }
+
+        return res.status(500).json({
+            message: "Database error during signup"
+        });
+    }
+});
+
+
+// LOGIN
+router.post('/login', async (req, res) => {
+    try {
+        const user = req.body;
+
+        const result = await pool.query(
+            `SELECT email, password, role, status
+             FROM public."user"
+             WHERE email = $1`,
+            [user.email]
+        );
+
+        if (
+            result.rows.length === 0 ||
+            result.rows[0].password != user.password
+        ) {
             return res.status(401).json({
                 message: "Incorrect Username or password"
             });
         }
 
-        if (results[0].status === 'false') {
+        if (result.rows[0].status === 'false') {
             return res.status(401).json({
                 message: "Wait for Admin Approval"
             });
         }
 
         if (!process.env.ACCESS_TOKEN) {
-            console.error("ACCESS_TOKEN is missing in environment variables.");
+            console.error("ACCESS_TOKEN is missing.");
 
             return res.status(500).json({
                 message: "Server authentication configuration error"
@@ -73,8 +92,8 @@ router.post('/login', (req, res) => {
         }
 
         const response = {
-            email: results[0].email,
-            role: results[0].role
+            email: result.rows[0].email,
+            role: result.rows[0].role
         };
 
         const accessToken = jwt.sign(
@@ -86,108 +105,161 @@ router.post('/login', (req, res) => {
         return res.status(200).json({
             token: accessToken
         });
-    });
+
+    } catch (err) {
+        console.error("LOGIN DATABASE ERROR:", err);
+
+        return res.status(500).json({
+            message: "Database error during login"
+        });
+    }
 });
 
-var transporter = nodemailer.createTransport({
-    service: 'gmail',
-    auth: {
-        user: process.env.EMAIL,
-        pass: process.env.PASSWORD
-    }
-})
 
-router.post('/forgotPassword', (req, res) => {
-    const user = req.body;
+// FORGOT PASSWORD
+router.post('/forgotPassword', async (req, res) => {
+    try {
+        const user = req.body;
 
-    const query = "SELECT email FROM user WHERE email = ?";
+        const result = await pool.query(
+            `SELECT email FROM public."user" WHERE email = $1`,
+            [user.email]
+        );
 
-    connection.query(query, [user.email], (err, results) => {
-
-        if (err) {
-            console.error("Forgot password database error:", err);
-            return res.status(500).json({
-                message: "Unable to process your request."
-            });
-        }
-
-        // Use the same response whether the email exists or not.
-        if (results.length === 0) {
+        if (result.rows.length === 0) {
             return res.status(200).json({
                 message: "If the email is registered, password reset instructions will be sent."
             });
         }
 
-        // Password reset token functionality should be implemented here.
         return res.status(200).json({
             message: "Password reset functionality needs to be configured."
         });
+
+    } catch (err) {
+        console.error("FORGOT PASSWORD DATABASE ERROR:", err);
+
+        return res.status(500).json({
+            message: "Unable to process your request."
+        });
+    }
+});
+
+
+// GET USERS
+router.get(
+    '/get',
+    auth.authenticateToken,
+    checkRole.checkRole,
+    async (req, res) => {
+        try {
+            const result = await pool.query(
+                `SELECT id, name, email, "contactNumber", status
+                 FROM public."user"
+                 WHERE role = 'user'`
+            );
+
+            return res.status(200).json(result.rows);
+
+        } catch (err) {
+            console.error("GET USERS DATABASE ERROR:", err);
+
+            return res.status(500).json({
+                message: "Unable to retrieve users"
+            });
+        }
+    }
+);
+
+
+// UPDATE USER STATUS
+router.patch(
+    '/update',
+    auth.authenticateToken,
+    checkRole.checkRole,
+    async (req, res) => {
+        try {
+            const user = req.body;
+
+            const result = await pool.query(
+                `UPDATE public."user"
+                 SET status = $1
+                 WHERE id = $2
+                 RETURNING id`,
+                [user.status, user.id]
+            );
+
+            if (result.rows.length === 0) {
+                return res.status(404).json({
+                    message: "User id does not exist"
+                });
+            }
+
+            return res.status(200).json({
+                message: "User Updated Successfully"
+            });
+
+        } catch (err) {
+            console.error("UPDATE USER DATABASE ERROR:", err);
+
+            return res.status(500).json({
+                message: "Unable to update user"
+            });
+        }
+    }
+);
+
+
+// CHECK TOKEN
+router.get('/checkToken', auth.authenticateToken, (req, res) => {
+    return res.status(200).json({
+        message: "True"
     });
 });
 
-router.get('/get', auth.authenticateToken, checkRole.checkRole, (req, res) => {
-    var query = "select id,name,email,contactNumber,status from user where role='user'";
-    connection.query(query, (err, results) => {
-        if (!err) {
-            return res.status(200).json(results);
-        }
-        else {
-            return res.status(500).json(err);
-        }
-    })
-})
 
-router.patch('/update', auth.authenticateToken, checkRole.checkRole, (req, res) => {
-    let user = req.body;
-    var query = "update user set status=? where id=?";
-    connection.query(query, [user.status, user.id], (err, results) => {
-        if (!err) {
-            if (results.affectedRows == 0) {
-                return res.status(404).json({ message: "User id does not exist" });
-            }
-            return res.status(200).json({ message: "User Updated Successfully" });
-        }
-        else {
-            return res.status(500).json(err);
-        }
-    })
-})
+// CHANGE PASSWORD
+router.post('/changePassword', auth.authenticateToken, async (req, res) => {
+    try {
+        const oldPassword = req.body.oldPassword;
+        const newPassword = req.body.newPassword;
+        const email = res.locals.email;
 
-router.get('/checkToken', auth.authenticateToken, (req, res) => {
-    return res.status(200).json({ message: "True" });
-})
+        const result = await pool.query(
+            `SELECT password
+             FROM public."user"
+             WHERE email = $1`,
+            [email]
+        );
 
-router.post('/changePassword', auth.authenticateToken, (req, res) => {
-    const user = {
-        OldPassword: req.body.oldPassword,
-        newPassword: req.body.newPassword
-    };
-    const email = res.locals.email;
-    var query = "select *from user where email=? and password=?";
-    connection.query(query, [email, user.OldPassword], (err, results) => {
-        if (!err) {
-            if (results.length <= 0) {
-                return res.status(400).json({ message: "Incorrect Old Password" });
-            }
-            else if (results[0].password == user.OldPassword) {
-                query = "update user set password=? where email=?";
-                connection.query(query, [user.newPassword, email], (err, results) => {
-                    if (!err) {
-                        return res.status(200).json({ message: "Password Updated Successfully." })
-                    }
-                    else {
-                        return res.status(500).json(err);
-                    }
-                })
-            }
-            else {
-                return res.status(400).json({ message: "Something Went Wrong. Please Try Again Later." });
-            }
+        if (
+            result.rows.length === 0 ||
+            result.rows[0].password != oldPassword
+        ) {
+            return res.status(400).json({
+                message: "Incorrect Old Password"
+            });
         }
-        else {
-            return res.status(500).json(err);
-        }
-    })
-})
+
+        await pool.query(
+            `UPDATE public."user"
+             SET password = $1
+             WHERE email = $2`,
+            [newPassword, email]
+        );
+
+        return res.status(200).json({
+            message: "Password Updated Successfully."
+        });
+
+    } catch (err) {
+        console.error("CHANGE PASSWORD DATABASE ERROR:", err);
+
+        return res.status(500).json({
+            message: "Unable to update password"
+        });
+    }
+});
+
 
 module.exports = router;

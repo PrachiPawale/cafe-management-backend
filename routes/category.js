@@ -1,142 +1,121 @@
 const express = require('express');
-const connection = require('../connection');
+const pool = require('../supabaseConnection');
 const router = express.Router();
 
 const auth = require('../services/authentication');
 const checkRole = require('../services/checkRole');
 
 // ADD CATEGORY
-router.post('/add', auth.authenticateToken, checkRole.checkRole, (req, res) => {
+router.post('/add', auth.authenticateToken, checkRole.checkRole, async (req, res) => {
+    try {
+        const name = req.body.name?.trim();
 
-    const name = req.body.name?.trim();
-
-    if (!name) {
-        return res.status(400).json({
-            message: "Category name is required"
-        });
-    }
-
-    const query = "INSERT INTO category (name) VALUES (?)";
-
-    connection.query(query, [name], (err, results) => {
-
-        if (err) {
-            console.error(err);
-            return res.status(500).json({
-                message: "Unable to add category"
+        if (!name) {
+            return res.status(400).json({
+                message: "Category name is required"
             });
         }
 
+        const result = await pool.query(
+            `INSERT INTO public.category (name)
+             VALUES ($1)
+             RETURNING id`,
+            [name]
+        );
+
         return res.status(201).json({
             message: "Category Added Successfully",
-            id: results.insertId
+            id: result.rows[0].id
         });
-    });
+
+    } catch (err) {
+        console.error("ADD CATEGORY ERROR:", err);
+
+        return res.status(500).json({
+            message: "Unable to add category"
+        });
+    }
 });
 
 
 // GET ALL CATEGORIES
-router.get('/get', auth.authenticateToken, (req, res) => {
+router.get('/get', auth.authenticateToken, async (req, res) => {
+    try {
+        const result = await pool.query(
+            `SELECT * FROM public.category ORDER BY name`
+        );
 
-    const query = "SELECT * FROM category ORDER BY name";
+        return res.status(200).json(result.rows);
 
-    connection.query(query, (err, results) => {
+    } catch (err) {
+        console.error("GET CATEGORIES ERROR:", err);
 
-        if (err) {
-            console.error(err);
-            return res.status(500).json({
-                message: "Unable to retrieve categories"
-            });
-        }
-
-        return res.status(200).json(results);
-    });
+        return res.status(500).json({
+            message: "Unable to retrieve categories"
+        });
+    }
 });
 
 
 // UPDATE CATEGORY
-router.patch('/update', auth.authenticateToken, checkRole.checkRole, (req, res) => {
+router.patch('/update', auth.authenticateToken, checkRole.checkRole, async (req, res) => {
+    try {
+        const { id } = req.body;
+        const name = req.body.name?.trim();
 
-    const { id } = req.body;
-    const name = req.body.name?.trim();
-
-    if (!Number.isInteger(Number(id)) || Number(id) <= 0 || !name) {
-        return res.status(400).json({
-            message: "Valid category ID and name are required"
-        });
-    }
-
-    const query = "UPDATE category SET name = ? WHERE id = ?";
-
-    connection.query(query, [name, id], (err, results) => {
-
-        if (err) {
-            console.error(err);
-            return res.status(500).json({
-                message: "Unable to update category"
+        if (!Number.isInteger(Number(id)) || Number(id) <= 0 || !name) {
+            return res.status(400).json({
+                message: "Valid category ID and name are required"
             });
         }
 
-        if (results.affectedRows === 0) {
+        const result = await pool.query(
+            `UPDATE public.category
+             SET name = $1
+             WHERE id = $2
+             RETURNING id`,
+            [name, id]
+        );
 
-            // Check whether the category exists.
-            connection.query(
-                "SELECT id FROM category WHERE id = ?",
-                [id],
-                (checkErr, rows) => {
-
-                    if (checkErr) {
-                        console.error(checkErr);
-                        return res.status(500).json({
-                            message: "Unable to verify category"
-                        });
-                    }
-
-                    if (rows.length === 0) {
-                        return res.status(404).json({
-                            message: "Category not found"
-                        });
-                    }
-
-                    return res.status(200).json({
-                        message: "Category Updated Successfully"
-                    });
-                }
-            );
-
-            return;
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                message: "Category not found"
+            });
         }
 
         return res.status(200).json({
             message: "Category Updated Successfully"
         });
-    });
+
+    } catch (err) {
+        console.error("UPDATE CATEGORY ERROR:", err);
+
+        return res.status(500).json({
+            message: "Unable to update category"
+        });
+    }
 });
 
 
 // DELETE CATEGORY
-router.delete('/:id', auth.authenticateToken, checkRole.checkRole, (req, res) => {
+router.delete('/:id', auth.authenticateToken, checkRole.checkRole, async (req, res) => {
+    try {
+        const id = Number(req.params.id);
 
-    const id = Number(req.params.id);
-
-    if (!Number.isInteger(id) || id <= 0) {
-        return res.status(400).json({
-            message: "Invalid category ID"
-        });
-    }
-
-    const query = "DELETE FROM category WHERE id = ?";
-
-    connection.query(query, [id], (err, results) => {
-
-        if (err) {
-            console.error(err);
-            return res.status(500).json({
-                message: "Unable to delete category"
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({
+                message: "Invalid category ID"
             });
         }
 
-        if (results.affectedRows === 0) {
+        const result = await pool.query(
+            `DELETE FROM public.category
+             WHERE id = $1
+             RETURNING id`,
+            [id]
+        );
+
+        if (result.rows.length === 0) {
             return res.status(404).json({
                 message: "Category not found"
             });
@@ -145,7 +124,14 @@ router.delete('/:id', auth.authenticateToken, checkRole.checkRole, (req, res) =>
         return res.status(200).json({
             message: "Category Deleted Successfully"
         });
-    });
+
+    } catch (err) {
+        console.error("DELETE CATEGORY ERROR:", err);
+
+        return res.status(500).json({
+            message: "Unable to delete category"
+        });
+    }
 });
 
-module.exports = router;    
+module.exports = router;
