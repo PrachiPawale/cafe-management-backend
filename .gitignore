@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+
+# Keep example environment file if created
+!.env.example
+
+# Generated files
+generated_pdf/*
+!generated_pdf/.gitkeep
+
+# Logs
+*.log
+npm-debug.log*
