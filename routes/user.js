@@ -38,58 +38,56 @@ router.post('/signup', (req, res) => {
 router.post('/login', (req, res) => {
     const user = req.body;
 
-    query = "select email,password,role,status from user where email=?";
+    const query = "SELECT email, password, role, status FROM user WHERE email = ?";
 
     connection.query(query, [user.email], (err, results) => {
 
-        if (!err) {
-
-            if (results.length <= 0 ||
-                results[0].password != user.password) {
-
-                return res.status(401).json({
-                    message: "Incorrect Username or password"
-                });
-            }
-
-            else if (results[0].status === 'false') {
-
-                return res.status(401).json({
-                    message: "Wait for Admin Approval"
-                });
-            }
-
-            else if (results[0].password == user.password) {
-
-                const response = {
-                    email: results[0].email,
-                    role: results[0].role
-                }
-
-                const accessToken = jwt.sign(
-                    response,
-                    process.env.ACCESS_TOKEN,
-                    { expiresIn: '8h' }
-                )
-
-                res.status(200).json({
-                    token: accessToken
-                });
-            }
-
-            else {
-
-                return res.status(400).json({
-                    message: "Something went wrong.Please try again later"
-                });
-            }
+        // Log the actual database error in Render
+        if (err) {
+            console.error("LOGIN DATABASE ERROR:", err);
+            return res.status(500).json({
+                message: "Database error during login"
+            });
         }
 
-        else {
-            return res.status(500).json(err);
+        if (!results || results.length === 0 ||
+            results[0].password != user.password) {
+
+            return res.status(401).json({
+                message: "Incorrect Username or password"
+            });
         }
-    })
-})
+
+        if (results[0].status === 'false') {
+            return res.status(401).json({
+                message: "Wait for Admin Approval"
+            });
+        }
+
+        if (!process.env.ACCESS_TOKEN) {
+            console.error("ACCESS_TOKEN is missing in environment variables.");
+
+            return res.status(500).json({
+                message: "Server authentication configuration error"
+            });
+        }
+
+        const response = {
+            email: results[0].email,
+            role: results[0].role
+        };
+
+        const accessToken = jwt.sign(
+            response,
+            process.env.ACCESS_TOKEN,
+            { expiresIn: '8h' }
+        );
+
+        return res.status(200).json({
+            token: accessToken
+        });
+    });
+});
 
 var transporter = nodemailer.createTransport({
     service: 'gmail',
