@@ -101,37 +101,31 @@ var transporter = nodemailer.createTransport({
 
 router.post('/forgotPassword', (req, res) => {
     const user = req.body;
-    query = "select email,password from user where email=?";
+
+    const query = "SELECT email FROM user WHERE email = ?";
+
     connection.query(query, [user.email], (err, results) => {
-        if (!err) {
-            if (results.length <= 0) {
-                return res.status(200).json({ message: "Password sent successfully to your email." });
 
-            }
-            else {
-                var mailOptions = {
-                    from: process.env.EMAIL,
-                    to: results[0].email,
-                    subject: 'Password by Cafe Management System',
-                    html: '<p><b>Your Login details for Cafe Management System</b><b>Email: </b>' + results[0].email + '<br><b>Password: </b>' + results[0].password + '<br><a href="http://localhost:4200/">Click here to login</a></p>'
-                };
-                transporter.sendMail(mailOptions, function (error, info) {
-                    if (error) {
-                        console.log(error);
-                    }
-                    else {
-                        console.log('Email sent: ' + info.response);
-                    }
-                });
-                return res.status(200).json({ message: "Password sent successfully to your email." });
+        if (err) {
+            console.error("Forgot password database error:", err);
+            return res.status(500).json({
+                message: "Unable to process your request."
+            });
+        }
 
-            }
+        // Use the same response whether the email exists or not.
+        if (results.length === 0) {
+            return res.status(200).json({
+                message: "If the email is registered, password reset instructions will be sent."
+            });
         }
-        else {
-            return res.status(500).json(err);
-        }
-    })
-})
+
+        // Password reset token functionality should be implemented here.
+        return res.status(200).json({
+            message: "Password reset functionality needs to be configured."
+        });
+    });
+});
 
 router.get('/get', auth.authenticateToken, checkRole.checkRole, (req, res) => {
     var query = "select id,name,email,contactNumber,status from user where role='user'";
